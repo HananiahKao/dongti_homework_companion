@@ -31,7 +31,7 @@
     </div>
 
     <div class="notice" role="note">
-      預設使用免金鑰的 AI 服務，流量大時可能不穩定。如果一直出現錯誤訊息，建議到右上角「設定」填入你自己的免費金鑰（例如 OpenRouter），會穩定很多。
+      預設使用 Puter.js 提供免金鑰的 AI 服務，第一次使用會跳出免費登入視窗（不需要信用卡）。如果一直出現錯誤訊息，可以到右上角「設定」改用其他服務，或填入你自己的免費金鑰（例如 OpenRouter）。
     </div>
 
     <label class="field">
@@ -93,13 +93,19 @@
     </div>
   </section>
 
-  <!-- 3. 題意拆解畫面 -->
+  <!-- 3. 題意拆解 + 提示 + 檢查，都在同一個畫面裡，不切換頁面 -->
   <section id="screen-breakdown" class="screen" hidden aria-labelledby="breakdown-title">
     <h1 id="breakdown-title">題意整理</h1>
     <div id="breakdown-error" class="error-banner" role="alert" hidden></div>
     <div id="breakdown-loading" class="loading" aria-live="polite" hidden>整理題意中…</div>
 
     <div id="breakdown-content" hidden>
+      <details class="card">
+        <summary>題目原文（點一下展開／收合）</summary>
+        <div id="breakdown-rawtext" class="card-body raw-text"></div>
+        <button id="btn-edit-problem" type="button">編輯題目</button>
+      </details>
+
       <article class="card">
         <h2>題目在問什麼</h2>
         <div id="breakdown-asking" class="card-body"></div>
@@ -117,52 +123,23 @@
         <div id="breakdown-relations" class="card-body"></div>
       </article>
 
-      <div class="actions">
-        <button id="btn-go-hint" class="primary" type="button">給我一點提示</button>
-        <button id="btn-go-check" type="button">檢查我的想法</button>
-        <button id="btn-back-input" type="button">回上一步</button>
+      <div id="thread" aria-live="polite"></div>
+
+      <div class="composer">
+        <label class="field">
+          <span>先寫下你的想法或算式吧（選填）</span>
+          <textarea id="composer-input" rows="3" placeholder="我覺得可能要先…"></textarea>
+        </label>
+        <div class="actions wrap">
+          <button id="btn-hint-action" class="primary" type="button">給我一點提示</button>
+          <button id="btn-check-action" type="button">檢查我的想法</button>
+          <button id="btn-full-action" class="subtle" type="button">直接看完整解說</button>
+        </div>
       </div>
     </div>
   </section>
 
-  <!-- 4. 提示畫面 -->
-  <section id="screen-hint" class="screen" hidden aria-labelledby="hint-title">
-    <h1 id="hint-title">提示 <span id="hint-level-label"></span></h1>
-    <div id="hint-error" class="error-banner" role="alert" hidden></div>
-    <div id="hint-loading" class="loading" aria-live="polite" hidden>想提示中…</div>
-    <div id="hint-content" class="card-body" aria-live="polite"></div>
-
-    <label class="field">
-      <span>先寫下你目前的想法吧（選填）</span>
-      <textarea id="hint-own-idea" rows="3" placeholder="我覺得可能要先…"></textarea>
-    </label>
-
-    <div class="actions wrap">
-      <button id="btn-hint-next" class="primary" type="button">繼續提示</button>
-      <button id="btn-hint-plain" type="button">換白話說明</button>
-      <button id="btn-hint-concept" type="button">查看相關觀念</button>
-      <button id="btn-hint-full" type="button">直接看完整解說</button>
-      <button id="btn-hint-back" type="button">回到題意整理</button>
-    </div>
-  </section>
-
-  <!-- 5. 檢查想法畫面 -->
-  <section id="screen-check" class="screen" hidden aria-labelledby="check-title">
-    <h1 id="check-title">檢查我的想法</h1>
-    <label class="field">
-      <span>寫下你的推理或算式，我幫你看看</span>
-      <textarea id="check-input" rows="5" placeholder="我是這樣想的…"></textarea>
-    </label>
-    <div class="actions">
-      <button id="btn-check-submit" class="primary" type="button">幫我檢查</button>
-      <button id="btn-check-back" type="button">回到題意整理</button>
-    </div>
-    <div id="check-error" class="error-banner" role="alert" hidden></div>
-    <div id="check-loading" class="loading" aria-live="polite" hidden>檢查中…</div>
-    <div id="check-result" class="card-body" aria-live="polite"></div>
-  </section>
-
-  <!-- 6. 歷史紀錄畫面 -->
+  <!-- 4. 歷史紀錄畫面 -->
   <section id="screen-history" class="screen" hidden aria-labelledby="history-title">
     <h1 id="history-title">歷史紀錄</h1>
     <p class="hint-text">紀錄只存在這台裝置的瀏覽器裡，清除瀏覽器資料就會一併消失。</p>
@@ -199,18 +176,6 @@
     <div class="actions">
       <button id="btn-settings-save" class="primary" type="button">儲存</button>
       <button id="btn-settings-close" type="button">關閉</button>
-    </div>
-  </div>
-</div>
-
-<!-- 觀念解釋 Modal -->
-<div id="modal-concept" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="concept-title">
-  <div class="modal-card">
-    <h2 id="concept-title">觀念說明</h2>
-    <div id="concept-loading" class="loading" aria-live="polite" hidden>說明中…</div>
-    <div id="concept-body" class="card-body" aria-live="polite"></div>
-    <div class="actions">
-      <button id="btn-concept-close" type="button">關閉</button>
     </div>
   </div>
 </div>

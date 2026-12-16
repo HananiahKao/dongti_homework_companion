@@ -4,7 +4,7 @@ const HISTORY_KEY = "dongti:history:v1";
 const DRAFT_KEY = "dongti:draft:v1";
 
 const DEFAULT_SETTINGS = {
-  provider: "pollinations",
+  provider: "puter",
   apiKey: "",
   baseUrl: "",
   model: "",

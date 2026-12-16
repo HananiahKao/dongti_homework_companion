@@ -21,8 +21,6 @@ const screens = {
   input: $("screen-input"),
   ocr: $("screen-ocr"),
   breakdown: $("screen-breakdown"),
-  hint: $("screen-hint"),
-  check: $("screen-check"),
   history: $("screen-history"),
 };
 
@@ -34,6 +32,11 @@ function showScreen(name) {
 }
 
 // ---- central state for the problem currently being worked on ----
+// state.thread is one chronological log of everything that happened after
+// the breakdown: hints, the student's own typed ideas, answer checks and
+// concept explanations. It's rendered as cards appended to #thread, on the
+// same screen as the breakdown — no screen switches, so the problem and
+// everything said about it stay in view together.
 let state = {
   id: null,
   rawText: "",
@@ -42,8 +45,7 @@ let state = {
   level: "",
   breakdown: null, // { asking, known: [], goal, relations }
   hintLevel: 0,
-  hints: [], // text per level reached so far
-  notes: [], // student's own ideas typed along the way
+  thread: [], // [{type:'hint'|'idea'|'check'|'concept', ...}]
 };
 
 function resetState() {
@@ -55,8 +57,7 @@ function resetState() {
     level: "",
     breakdown: null,
     hintLevel: 0,
-    hints: [],
-    notes: [],
+    thread: [],
   };
 }
 
@@ -71,15 +72,13 @@ function persistToHistory() {
       subject: state.subject,
       breakdown: state.breakdown,
       hintLevel: state.hintLevel,
-      hints: state.hints,
-      notes: state.notes,
+      thread: state.thread,
     });
   } else {
     updateHistoryEntry(state.id, {
       breakdown: state.breakdown,
       hintLevel: state.hintLevel,
-      hints: state.hints,
-      notes: state.notes,
+      thread: state.thread,
     });
   }
 }
@@ -96,6 +95,22 @@ function contextSummary() {
         state.breakdown.known || []
       ).join("；")}\n需要求出：${state.breakdown.goal}`
     );
+  }
+  // A compact tail of what's happened so far, so a new hint can build on an
+  // earlier check or idea instead of starting cold each time.
+  const recentThread = state.thread.slice(-6);
+  if (recentThread.length) {
+    const summary = recentThread
+      .map((item) => {
+        if (item.type === "idea") return `學生的想法：${item.text}`;
+        if (item.type === "check") return `學生想法：${item.input}\n檢查結果：${item.text}`;
+        if (item.type === "hint") return `提示（第${item.level}層${item.variant === "plain" ? "・白話版" : ""}）：${item.text}`;
+        if (item.type === "concept") return `已說明過的觀念「${item.term}」：${item.text}`;
+        return "";
+      })
+      .filter(Boolean)
+      .join("\n---\n");
+    if (summary) lines.push(`到目前為止的對話記錄：\n${summary}`);
   }
   return lines.join("\n");
 }
@@ -247,6 +262,7 @@ ${contextSummary()}`;
       };
     }
     renderBreakdown();
+    renderThread();
     persistToHistory();
     breakdownLoading.hidden = true;
     breakdownContent.hidden = false;
@@ -258,6 +274,7 @@ ${contextSummary()}`;
 
 function renderBreakdown() {
   const b = state.breakdown;
+  $("breakdown-rawtext").textContent = state.rawText;
   $("breakdown-asking").innerHTML = renderSafeMarkdown(b.asking || "（沒有內容）");
   $("breakdown-goal").innerHTML = renderSafeMarkdown(b.goal || "（沒有內容）");
 
@@ -287,152 +304,250 @@ function renderBreakdown() {
   }
 }
 
-$("btn-go-hint").addEventListener("click", () => {
-  showScreen("hint");
-  if (state.hints.length === 0) {
-    state.hintLevel = 1;
-    requestHint();
-  } else {
-    renderCurrentHint();
-  }
-});
-$("btn-go-check").addEventListener("click", () => {
-  showScreen("check");
-});
-$("btn-back-input").addEventListener("click", () => {
+$("btn-edit-problem").addEventListener("click", () => {
+  inputText.value = state.rawText;
+  autosaveDraft();
   showScreen("input");
 });
 
-// ---------------- Screen 4: hints ----------------
-const hintLoading = $("hint-loading");
-const hintContent = $("hint-content");
-const hintError = $("hint-error");
-const hintLevelLabel = $("hint-level-label");
+// ---------------- Thread: hints, ideas, checks, concepts — all inline ----
+const thread = $("thread");
+const composerInput = $("composer-input");
+const btnHintAction = $("btn-hint-action");
+const btnCheckAction = $("btn-check-action");
+const btnFullAction = $("btn-full-action");
 
-function levelText(n) {
-  return { 1: "（第一層：先觀察）", 2: "（第二層：解題策略）", 3: "（第三層：推導步驟）" }[n] || "";
+let busy = false;
+
+function setComposerBusy(isBusy) {
+  busy = isBusy;
+  for (const btn of [btnHintAction, btnCheckAction, btnFullAction]) {
+    btn.disabled = isBusy;
+  }
 }
 
-async function requestHint({ plain = false, concept = false, full = false } = {}) {
-  hintContent.innerHTML = "";
-  hintLoading.hidden = false;
-  hideError(hintError);
-  hintLevelLabel.textContent = full ? "（完整解說）" : levelText(state.hintLevel);
+function levelLabel(n) {
+  return { 1: "第 1 層：先觀察", 2: "第 2 層：解題策略", 3: "第 3 層：推導步驟" }[n] || "";
+}
 
-  const ownIdea = $("hint-own-idea").value.trim();
-  if (ownIdea) state.notes.push(ownIdea);
+function updateHintButtonLabel() {
+  if (state.hintLevel >= 3) {
+    btnHintAction.textContent = "看完整解說";
+  } else if (state.hintLevel === 0) {
+    btnHintAction.textContent = "給我一點提示";
+  } else {
+    btnHintAction.textContent = "繼續提示";
+  }
+}
+
+// Renders one thread item as a card and returns the card element, so a
+// pending card can be created first and then filled in once the AI replies.
+function buildThreadCard(item) {
+  const card = document.createElement("article");
+  card.className = "thread-card";
+  const h3 = document.createElement("h3");
+  const body = document.createElement("div");
+  body.className = "card-body";
+
+  if (item.type === "idea") {
+    card.classList.add("idea");
+    h3.textContent = "你的想法";
+    body.textContent = item.text;
+  } else if (item.type === "check") {
+    h3.textContent = "檢查結果";
+    body.innerHTML = renderSafeMarkdown(item.text || "");
+  } else if (item.type === "concept") {
+    h3.textContent = `觀念說明：${item.term}`;
+    body.innerHTML = renderSafeMarkdown(item.text || "");
+  } else {
+    h3.textContent = item.full
+      ? "完整解說"
+      : `提示・${levelLabel(item.level)}${item.variant === "plain" ? "（白話版）" : ""}`;
+    body.innerHTML = renderSafeMarkdown(item.text || "");
+    if (!item.full) {
+      const actions = document.createElement("div");
+      actions.className = "mini-actions";
+      const plainBtn = document.createElement("button");
+      plainBtn.type = "button";
+      plainBtn.className = "mini";
+      plainBtn.textContent = "換白話說明";
+      plainBtn.addEventListener("click", () => runHint({ level: item.level, variant: "plain" }));
+      const conceptBtn = document.createElement("button");
+      conceptBtn.type = "button";
+      conceptBtn.className = "mini";
+      conceptBtn.textContent = "查看相關觀念";
+      conceptBtn.addEventListener("click", () => runHint({ level: item.level, variant: "concept" }));
+      actions.appendChild(plainBtn);
+      actions.appendChild(conceptBtn);
+      card.appendChild(actions);
+    }
+  }
+  card.prepend(body);
+  card.prepend(h3);
+  return card;
+}
+
+function renderThread() {
+  thread.innerHTML = "";
+  for (const item of state.thread) {
+    thread.appendChild(buildThreadCard(item));
+  }
+  updateHintButtonLabel();
+}
+
+function appendPendingCard(label) {
+  const card = document.createElement("article");
+  card.className = "thread-card";
+  card.setAttribute("aria-busy", "true");
+  const h3 = document.createElement("h3");
+  h3.textContent = label;
+  const body = document.createElement("div");
+  body.className = "card-body";
+  body.textContent = "思考中…";
+  card.appendChild(h3);
+  card.appendChild(body);
+  thread.appendChild(card);
+  card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  return card;
+}
+
+function showCardError(card, message, onRetry) {
+  card.removeAttribute("aria-busy");
+  card.classList.add("error");
+  card.innerHTML = "";
+  const p = document.createElement("p");
+  p.textContent = message;
+  card.appendChild(p);
+  const retryBtn = document.createElement("button");
+  retryBtn.type = "button";
+  retryBtn.textContent = "重試";
+  retryBtn.addEventListener("click", () => {
+    card.remove();
+    onRetry();
+  });
+  card.appendChild(retryBtn);
+}
+
+// Captures whatever the student typed into the composer as a standalone
+// "你的想法" card (used by hint actions; the check action folds the text
+// into its own card instead of duplicating it).
+function captureComposerIdea() {
+  const text = composerInput.value.trim();
+  if (!text) return;
+  const item = { type: "idea", text };
+  state.thread.push(item);
+  thread.appendChild(buildThreadCard(item));
+  composerInput.value = "";
+}
+
+async function runHint({ level, variant = "normal", full = false } = {}) {
+  if (busy) return;
+  captureComposerIdea();
+  setComposerBusy(true);
+  const pendingLabel = full
+    ? "完整解說"
+    : `提示・${levelLabel(level)}${variant === "plain" ? "（白話版）" : ""}`;
+  const card = appendPendingCard(pendingLabel);
 
   let instruction;
   if (full) {
     instruction = "學生想直接看完整的解題步驟說明，請完整但簡潔地說明怎麼解，附上每一步的理由。";
-  } else if (concept) {
-    instruction = `學生覺得還是卡住，想先補充跟這題最相關的先備觀念（不是直接給提示），請說明那個觀念，並清楚標示任何舉例都和原題不同。`;
-  } else if (plain) {
-    instruction = `請用更白話、更口語的方式換一種說法解釋第 ${state.hintLevel} 層提示，可以用簡單例子輔助，但要標示例子和原題不同。`;
-  } else if (state.hintLevel === 1) {
+  } else if (variant === "concept") {
+    instruction = `學生在第 ${level} 層提示卡住了，想先補充跟這題最相關的先備觀念（不是直接給提示），請說明那個觀念，並清楚標示任何舉例都和原題不同。`;
+  } else if (variant === "plain") {
+    instruction = `請用更白話、更口語的方式，換一種說法重新解釋第 ${level} 層提示，可以用簡單例子輔助，但要標示例子和原題不同。`;
+  } else if (level === 1) {
     instruction = "請給第一層提示：指出題目中可以先觀察的條件或關鍵概念，不要直接說解法。";
-  } else if (state.hintLevel === 2) {
+  } else if (level === 2) {
     instruction = "請給第二層提示：說明可能的解題策略方向，仍不要寫出完整算式或最終答案。";
   } else {
     instruction = "請給第三層提示：提供較完整的推導步驟，但保留最後一步讓學生自己完成。";
   }
 
-  const notesText = state.notes.length
-    ? `\n學生目前寫下的想法：${state.notes.join(" / ")}`
-    : "";
-
-  const prompt = `${contextSummary()}${notesText}\n\n${instruction}`;
+  const prompt = `${contextSummary()}\n\n${instruction}`;
 
   try {
     const reply = await chat([
       { role: "system", content: SYSTEM_PROMPT },
       { role: "user", content: prompt },
     ]);
-    hintContent.innerHTML = renderSafeMarkdown(reply);
-    if (!full) state.hints[state.hintLevel - 1] = reply;
+    const item = { type: "hint", level, variant: full ? "full" : variant, full, text: reply };
+    state.thread.push(item);
+    card.replaceWith(buildThreadCard(item));
+    if (!full && variant === "normal" && level > state.hintLevel) {
+      state.hintLevel = level;
+    }
+    updateHintButtonLabel();
     persistToHistory();
   } catch (err) {
-    showError(hintError, errorMessage(err), () => requestHint({ plain, concept, full }));
+    showCardError(card, errorMessage(err), () => runHint({ level, variant, full }));
   } finally {
-    hintLoading.hidden = true;
+    setComposerBusy(false);
   }
 }
 
-function renderCurrentHint() {
-  hintLevelLabel.textContent = levelText(state.hintLevel);
-  const text = state.hints[state.hintLevel - 1];
-  hintContent.innerHTML = text ? renderSafeMarkdown(text) : "";
-}
-
-$("btn-hint-next").addEventListener("click", () => {
-  if (state.hintLevel < 3) {
-    state.hintLevel += 1;
-    requestHint();
-  } else {
-    requestHint({ full: true });
-  }
-});
-$("btn-hint-plain").addEventListener("click", () => requestHint({ plain: true }));
-$("btn-hint-concept").addEventListener("click", () => requestHint({ concept: true }));
-$("btn-hint-full").addEventListener("click", () => requestHint({ full: true }));
-$("btn-hint-back").addEventListener("click", () => showScreen("breakdown"));
-
-// ---------------- Screen 5: check my reasoning ----------------
-const checkLoading = $("check-loading");
-const checkError = $("check-error");
-const checkResult = $("check-result");
-
-$("btn-check-submit").addEventListener("click", async () => {
-  const idea = $("check-input").value.trim();
-  hideError(checkError);
+async function runCheck() {
+  if (busy) return;
+  const idea = composerInput.value.trim();
   if (!idea) {
-    showError(checkError, "請先寫下你的推理或算式，我才能幫你看看。");
+    composerInput.focus();
+    composerInput.placeholder = "請先在這裡寫下你的想法或算式，再按「檢查我的想法」";
     return;
   }
-  checkResult.innerHTML = "";
-  checkLoading.hidden = false;
+  composerInput.value = "";
+  setComposerBusy(true);
+  const card = appendPendingCard("檢查結果");
+
   try {
     const prompt = `${contextSummary()}\n\n學生的推理或算式：\n${idea}\n\n請指出學生推理中「正確的地方」，以及「需要重新檢查的地方」，兩者都要說明原因。不要只給結論，也不要直接公布最終答案數字（除非學生的算法已經完全正確）。`;
     const reply = await chat([
       { role: "system", content: SYSTEM_PROMPT },
       { role: "user", content: prompt },
     ]);
-    checkResult.innerHTML = renderSafeMarkdown(reply);
-    state.notes.push(idea);
+    const item = { type: "check", input: idea, text: reply };
+    state.thread.push(item);
+    card.replaceWith(buildThreadCard(item));
     persistToHistory();
   } catch (err) {
-    showError(checkError, errorMessage(err), () => $("btn-check-submit").click());
+    showCardError(card, errorMessage(err), () => {
+      composerInput.value = idea;
+      runCheck();
+    });
   } finally {
-    checkLoading.hidden = true;
+    setComposerBusy(false);
   }
-});
-$("btn-check-back").addEventListener("click", () => showScreen("breakdown"));
-
-// ---------------- Concept modal ----------------
-const modalConcept = $("modal-concept");
-const conceptLoading = $("concept-loading");
-const conceptBody = $("concept-body");
+}
 
 async function explainConcept(term) {
-  modalConcept.hidden = false;
-  conceptBody.innerHTML = "";
-  conceptLoading.hidden = false;
+  if (busy) return;
+  setComposerBusy(true);
+  const card = appendPendingCard(`觀念說明：${term}`);
   try {
     const prompt = `${contextSummary()}\n\n學生點了這個已知條件，想知道它的意思：「${term}」。請簡短解釋這個條件或詞彙在這題裡代表什麼，如果舉例要清楚標示例子和原題不同。`;
     const reply = await chat([
       { role: "system", content: SYSTEM_PROMPT },
       { role: "user", content: prompt },
     ]);
-    conceptBody.innerHTML = renderSafeMarkdown(reply);
+    const item = { type: "concept", term, text: reply };
+    state.thread.push(item);
+    card.replaceWith(buildThreadCard(item));
+    persistToHistory();
   } catch (err) {
-    conceptBody.innerHTML = `<p>${escapeHtml(errorMessage(err))}</p>`;
+    showCardError(card, errorMessage(err), () => explainConcept(term));
   } finally {
-    conceptLoading.hidden = true;
+    setComposerBusy(false);
   }
 }
-$("btn-concept-close").addEventListener("click", () => {
-  modalConcept.hidden = true;
+
+btnHintAction.addEventListener("click", () => {
+  if (state.hintLevel >= 3) {
+    runHint({ level: 3, full: true });
+  } else {
+    runHint({ level: state.hintLevel + 1 });
+  }
 });
+btnCheckAction.addEventListener("click", () => runCheck());
+btnFullAction.addEventListener("click", () => runHint({ level: state.hintLevel || 1, full: true }));
 
 // ---------------- History ----------------
 function renderHistory() {
@@ -474,11 +589,11 @@ function resumeEntry(entry) {
     level: "",
     breakdown: entry.breakdown || null,
     hintLevel: entry.hintLevel || 0,
-    hints: entry.hints || [],
-    notes: entry.notes || [],
+    thread: entry.thread || [],
   };
   if (state.breakdown) {
     renderBreakdown();
+    renderThread();
     breakdownLoading.hidden = true;
     breakdownContent.hidden = false;
     showScreen("breakdown");
