@@ -333,34 +333,54 @@ function levelLabel(n) {
 function updateHintButtonLabel() {
   if (state.hintLevel >= 3) {
     btnHintAction.textContent = "看完整解說";
+    btnFullAction.hidden = true; // same action as the primary button now
   } else if (state.hintLevel === 0) {
     btnHintAction.textContent = "給我一點提示";
+    btnFullAction.hidden = true; // too easy to skip straight to the answer otherwise
   } else {
-    btnHintAction.textContent = "繼續提示";
+    btnHintAction.textContent = `繼續提示（第 ${state.hintLevel + 1} / 3 層）`;
+    btnFullAction.hidden = false;
   }
 }
 
-// Renders one thread item as a card and returns the card element, so a
-// pending card can be created first and then filled in once the AI replies.
+// Collapses every existing thread card so only the newest one stays open —
+// otherwise a long session turns into several phone-screens of same-weight
+// cards with no sense of "what's new."
+function collapseAllThreadCards() {
+  thread.querySelectorAll("details.thread-card").forEach((d) => {
+    d.open = false;
+  });
+}
+
+// Renders one thread item as a <details> card (collapsible — see
+// collapseAllThreadCards) and returns the element, so a pending card can be
+// created first and then replaced once the AI replies.
 function buildThreadCard(item) {
-  const card = document.createElement("article");
+  const card = document.createElement("details");
   card.className = "thread-card";
-  const h3 = document.createElement("h3");
+  card.open = true;
+  const summary = document.createElement("summary");
   const body = document.createElement("div");
   body.className = "card-body";
 
   if (item.type === "idea") {
     card.classList.add("idea");
-    h3.textContent = "你的想法";
+    summary.textContent = "你的想法";
     body.textContent = item.text;
   } else if (item.type === "check") {
-    h3.textContent = "檢查結果";
-    body.innerHTML = renderSafeMarkdown(item.text || "");
+    summary.textContent = "檢查結果";
+    const inputP = document.createElement("p");
+    inputP.className = "quoted-input";
+    inputP.textContent = `你寫的：${item.input}`;
+    body.appendChild(inputP);
+    const resultDiv = document.createElement("div");
+    resultDiv.innerHTML = renderSafeMarkdown(item.text || "");
+    body.appendChild(resultDiv);
   } else if (item.type === "concept") {
-    h3.textContent = `觀念說明：${item.term}`;
+    summary.textContent = `觀念說明：${item.term}`;
     body.innerHTML = renderSafeMarkdown(item.text || "");
   } else {
-    h3.textContent = item.full
+    summary.textContent = item.full
       ? "完整解說"
       : `提示・${levelLabel(item.level)}${item.variant === "plain" ? "（白話版）" : ""}`;
     body.innerHTML = renderSafeMarkdown(item.text || "");
@@ -379,11 +399,11 @@ function buildThreadCard(item) {
       conceptBtn.addEventListener("click", () => runHint({ level: item.level, variant: "concept" }));
       actions.appendChild(plainBtn);
       actions.appendChild(conceptBtn);
-      card.appendChild(actions);
+      body.appendChild(actions);
     }
   }
-  card.prepend(body);
-  card.prepend(h3);
+  card.appendChild(summary);
+  card.appendChild(body);
   return card;
 }
 
@@ -392,22 +412,26 @@ function renderThread() {
   for (const item of state.thread) {
     thread.appendChild(buildThreadCard(item));
   }
+  collapseAllThreadCards();
+  if (thread.lastElementChild) thread.lastElementChild.open = true;
   updateHintButtonLabel();
 }
 
 function appendPendingCard(label) {
-  const card = document.createElement("article");
+  collapseAllThreadCards();
+  const card = document.createElement("details");
   card.className = "thread-card";
+  card.open = true;
   card.setAttribute("aria-busy", "true");
-  const h3 = document.createElement("h3");
-  h3.textContent = label;
+  const summary = document.createElement("summary");
+  summary.textContent = label;
   const body = document.createElement("div");
   body.className = "card-body";
   body.textContent = "思考中…";
-  card.appendChild(h3);
+  card.appendChild(summary);
   card.appendChild(body);
   thread.appendChild(card);
-  card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  card.scrollIntoView({ behavior: "smooth", block: "start" });
   return card;
 }
 
@@ -415,9 +439,10 @@ function showCardError(card, message, onRetry) {
   card.removeAttribute("aria-busy");
   card.classList.add("error");
   card.innerHTML = "";
+  const summary = document.createElement("summary");
+  summary.textContent = "發生錯誤";
   const p = document.createElement("p");
   p.textContent = message;
-  card.appendChild(p);
   const retryBtn = document.createElement("button");
   retryBtn.type = "button";
   retryBtn.textContent = "重試";
@@ -425,24 +450,40 @@ function showCardError(card, message, onRetry) {
     card.remove();
     onRetry();
   });
+  card.appendChild(summary);
+  card.appendChild(p);
   card.appendChild(retryBtn);
 }
 
 // Captures whatever the student typed into the composer as a standalone
-// "你的想法" card (used by hint actions; the check action folds the text
-// into its own card instead of duplicating it).
-function captureComposerIdea() {
-  const text = composerInput.value.trim();
+// "你的想法" card. Used by hint actions — the check action folds the text
+// into its own card instead of duplicating it as a separate idea card.
+function captureComposerIdea(text) {
   if (!text) return;
   const item = { type: "idea", text };
   state.thread.push(item);
+  collapseAllThreadCards();
   thread.appendChild(buildThreadCard(item));
   composerInput.value = "";
 }
 
+function showComposerError(message) {
+  const el = $("composer-error");
+  el.hidden = false;
+  el.textContent = message;
+}
+function hideComposerError() {
+  $("composer-error").hidden = true;
+}
+
 async function runHint({ level, variant = "normal", full = false } = {}) {
   if (busy) return;
-  captureComposerIdea();
+  hideComposerError();
+  // If the student already typed something, both show it as its own card
+  // AND tell the AI about it explicitly — otherwise it silently vanishes
+  // into the background context and the hint reads as if it ignored them.
+  const ideaText = composerInput.value.trim();
+  captureComposerIdea(ideaText);
   setComposerBusy(true);
   const pendingLabel = full
     ? "完整解說"
@@ -462,6 +503,9 @@ async function runHint({ level, variant = "normal", full = false } = {}) {
     instruction = "請給第二層提示：說明可能的解題策略方向，仍不要寫出完整算式或最終答案。";
   } else {
     instruction = "請給第三層提示：提供較完整的推導步驟，但保留最後一步讓學生自己完成。";
+  }
+  if (ideaText) {
+    instruction += `\n學生在請求這個提示之前，自己先寫下了這個想法：「${ideaText}」。請在提示中直接回應這個想法（例如指出它的方向對不對），不要忽略它。`;
   }
 
   const prompt = `${contextSummary()}\n\n${instruction}`;
@@ -491,9 +535,10 @@ async function runCheck() {
   const idea = composerInput.value.trim();
   if (!idea) {
     composerInput.focus();
-    composerInput.placeholder = "請先在這裡寫下你的想法或算式，再按「檢查我的想法」";
+    showComposerError("請先在這裡寫下你的想法或算式，再按「檢查我的想法」。");
     return;
   }
+  hideComposerError();
   composerInput.value = "";
   setComposerBusy(true);
   const card = appendPendingCard("檢查結果");

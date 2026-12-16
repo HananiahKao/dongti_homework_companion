@@ -216,11 +216,29 @@ button.mini {
 }
 .thread-card.idea { border-left-color: var(--muted); }
 .thread-card.error { border-left-color: var(--danger-text); }
-.thread-card h3 {
-  margin: 0 0 6px;
+.thread-card summary {
+  margin: 0;
+  padding: 2px 0;
   font-size: 0.85rem;
   color: var(--muted);
   font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+.thread-card summary::-webkit-details-marker { display: none; }
+.thread-card summary::before {
+  content: "▸";
+  display: inline-block;
+  margin-right: 4px;
+  transition: transform 0.1s ease-out;
+}
+.thread-card[open] summary::before { transform: rotate(90deg); }
+.thread-card .card-body { margin-top: 8px; }
+.thread-card .quoted-input {
+  color: var(--muted);
+  border-left: 2px solid var(--border);
+  padding-left: 8px;
+  margin: 0 0 10px;
 }
 .thread-card .mini-actions {
   display: flex;
@@ -235,6 +253,7 @@ button.mini {
   margin-top: 16px;
   border-top: 1px solid var(--border);
 }
+.composer .actions { margin-top: 0; }
 
 .condition-list { list-style: none; margin: 0; padding: 0; }
 .condition-list li {

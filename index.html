@@ -126,15 +126,16 @@
       <div id="thread" aria-live="polite"></div>
 
       <div class="composer">
+        <div class="actions wrap">
+          <button id="btn-hint-action" class="primary" type="button">給我一點提示</button>
+          <button id="btn-check-action" type="button">檢查我的想法</button>
+          <button id="btn-full-action" class="subtle" type="button" hidden>直接看完整解說</button>
+        </div>
         <label class="field">
           <span>先寫下你的想法或算式吧（選填）</span>
           <textarea id="composer-input" rows="3" placeholder="我覺得可能要先…"></textarea>
         </label>
-        <div class="actions wrap">
-          <button id="btn-hint-action" class="primary" type="button">給我一點提示</button>
-          <button id="btn-check-action" type="button">檢查我的想法</button>
-          <button id="btn-full-action" class="subtle" type="button">直接看完整解說</button>
-        </div>
+        <div id="composer-error" class="error-banner" role="alert" hidden></div>
       </div>
     </div>
   </section>
