@@ -54,9 +54,10 @@ export function listProviders() {
 }
 
 export class AiError extends Error {
-  constructor(message, { retryable = false } = {}) {
+  constructor(message, { retryable = false, needsOwnKey = false } = {}) {
     super(message);
     this.retryable = retryable;
+    this.needsOwnKey = needsOwnKey;
   }
 }
 
@@ -99,15 +100,24 @@ async function callOnce(settings) {
   }
   if (!res.ok) {
     const text = await res.text().catch(() => "");
-    // Pollinations' anonymous endpoint intermittently fails to resolve its
-    // own model alias (a transient bug on their side, confirmed to recover
-    // on its own) — worth a retry even though it's a 4xx.
-    const transientUpstreamBug =
+    console.error("AI provider error", settings.provider, res.status, text);
+
+    // Pollinations' anonymous "openai" alias has been rejecting fresh
+    // (uncached) completions outright on their side — confirmed against
+    // their raw API with varied content, independent of this app's code.
+    // It's not reliably transient, but retrying is cheap and harmless if it
+    // ever does clear up, so keep trying rather than failing in one shot.
+    const upstreamAliasBug =
       settings.provider === "pollinations" && /invalid model or alias/i.test(text);
-    throw new AiError(
-      `AI 服務回應錯誤（${res.status}）。${text.slice(0, 200)}`,
-      { retryable: res.status >= 500 || transientUpstreamBug }
-    );
+    if (upstreamAliasBug) {
+      throw new AiError(
+        "免金鑰的 AI 服務目前沒有正常運作，不是我們網站本身壞掉。建議到右上角「設定」填入你自己的免費金鑰（例如 OpenRouter）。",
+        { retryable: true, needsOwnKey: true }
+      );
+    }
+    throw new AiError(`AI 服務回應錯誤（${res.status}），請稍後再試一次。`, {
+      retryable: res.status >= 500,
+    });
   }
   const data = await res.json().catch(() => null);
   const content = data?.choices?.[0]?.message?.content;
@@ -128,9 +138,6 @@ export async function chat(messages, { maxRetries = 3 } = {}) {
     } catch (err) {
       lastErr = err;
       if (!(err instanceof AiError) || !err.retryable || attempt === maxRetries) {
-        if (err instanceof AiError && settings.provider === "pollinations") {
-          err.message += "（免金鑰服務目前不穩定，建議到右上角「設定」改用你自己的免費金鑰，例如 OpenRouter）";
-        }
         throw err;
       }
       await sleep(600 * Math.pow(2, attempt));

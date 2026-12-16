@@ -124,7 +124,10 @@ function hideError(el) {
 }
 
 function errorMessage(err) {
-  if (err instanceof AiError) return err.message;
+  if (err instanceof AiError) {
+    if (err.needsOwnKey) openSettings();
+    return err.message;
+  }
   return "發生未預期的錯誤，請再試一次。";
 }
 
