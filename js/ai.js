@@ -99,9 +99,14 @@ async function callOnce(settings) {
   }
   if (!res.ok) {
     const text = await res.text().catch(() => "");
+    // Pollinations' anonymous endpoint intermittently fails to resolve its
+    // own model alias (a transient bug on their side, confirmed to recover
+    // on its own) — worth a retry even though it's a 4xx.
+    const transientUpstreamBug =
+      settings.provider === "pollinations" && /invalid model or alias/i.test(text);
     throw new AiError(
       `AI 服務回應錯誤（${res.status}）。${text.slice(0, 200)}`,
-      { retryable: res.status >= 500 }
+      { retryable: res.status >= 500 || transientUpstreamBug }
     );
   }
   const data = await res.json().catch(() => null);
@@ -114,7 +119,7 @@ async function callOnce(settings) {
   return content;
 }
 
-export async function chat(messages, { maxRetries = 2 } = {}) {
+export async function chat(messages, { maxRetries = 3 } = {}) {
   const settings = { ...getSettings(), messages };
   let lastErr;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -123,6 +128,9 @@ export async function chat(messages, { maxRetries = 2 } = {}) {
     } catch (err) {
       lastErr = err;
       if (!(err instanceof AiError) || !err.retryable || attempt === maxRetries) {
+        if (err instanceof AiError && settings.provider === "pollinations") {
+          err.message += "（免金鑰服務目前不穩定，建議到右上角「設定」改用你自己的免費金鑰，例如 OpenRouter）";
+        }
         throw err;
       }
       await sleep(600 * Math.pow(2, attempt));
