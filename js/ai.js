@@ -10,6 +10,11 @@ const PROVIDERS = {
     model: () => "openai",
     headers: () => ({ "Content-Type": "application/json" }),
   },
+  puter: {
+    label: "Puter.js（免金鑰，第一次使用需要免費登入視窗）",
+    // Puter has no REST endpoint for this — it's called through its own
+    // browser SDK (window.puter), handled separately in callOnce().
+  },
   openrouter: {
     label: "OpenRouter",
     endpoint: () => "https://openrouter.ai/api/v1/chat/completions",
@@ -65,7 +70,41 @@ async function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+async function puterChat(settings) {
+  if (!window.puter?.ai?.chat) {
+    throw new AiError(
+      "Puter.js 服務尚未載入，請檢查網路連線後重新整理頁面",
+      { retryable: false }
+    );
+  }
+  let result;
+  try {
+    // The first call for a visitor with no existing Puter session opens a
+    // sign-in popup (free account, no card) — it must be user-triggered,
+    // which is already the case here since this only runs from a button
+    // click handler.
+    result = await window.puter.ai.chat(settings.messages, {
+      model: settings.model || undefined,
+      normalize: true,
+    });
+  } catch (err) {
+    console.error("Puter AI error", err);
+    throw new AiError(
+      "Puter AI 發生錯誤，如果這是第一次使用，請先完成跳出視窗裡的免費登入，再試一次",
+      { retryable: true }
+    );
+  }
+  const content = result?.message?.content;
+  if (!content) {
+    throw new AiError("Puter AI 回應內容是空的，請再試一次", { retryable: true });
+  }
+  return typeof content === "string" ? content : JSON.stringify(content);
+}
+
 async function callOnce(settings) {
+  if (settings.provider === "puter") {
+    return await puterChat(settings);
+  }
   const provider = PROVIDERS[settings.provider] || PROVIDERS.pollinations;
   const endpoint = provider.endpoint(settings);
   if (!endpoint) {
