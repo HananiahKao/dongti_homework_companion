@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>懂題｜作業理解陪伴助手</title>
+<meta name="description" content="貼上或拍下作業題目，懂題陪你拆解題意、分層給提示，陪你找到解題方向。" />
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css" />
+<link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+<a class="skip-link" href="#main">跳到主要內容</a>
+
+<header class="topbar">
+  <button id="btn-home" class="brand" type="button" aria-label="回到首頁">懂題</button>
+  <nav class="topbar-actions">
+    <button id="btn-history" type="button">歷史紀錄</button>
+    <button id="btn-settings" type="button">設定</button>
+  </nav>
+</header>
+
+<main id="main">
+
+  <!-- 1. 輸入畫面 -->
+  <section id="screen-input" class="screen" aria-labelledby="input-title">
+    <h1 id="input-title">貼上題目、輸入文字，或拍照上傳</h1>
+    <p class="hint-text">看不懂題目沒關係，我們先一起弄清楚題目在問什麼。</p>
+
+    <div class="notice" role="note">
+      請不要輸入姓名、學校等個人資訊，這裡只需要題目內容。
+    </div>
+
+    <label class="field">
+      <span>題目內容</span>
+      <textarea id="input-text" rows="6" placeholder="把題目貼上來，或直接打字…" aria-describedby="input-text-help"></textarea>
+    </label>
+    <p id="input-text-help" class="field-help">文字辨識後也可以在這裡編輯。</p>
+
+    <div class="field">
+      <span>或是拍照 / 選擇圖片</span>
+      <div class="file-row">
+        <input id="input-photo" type="file" accept="image/*" capture="environment" />
+        <span id="ocr-progress" class="muted" aria-live="polite"></span>
+      </div>
+    </div>
+
+    <details class="optional-fields">
+      <summary>補充資訊（選填）</summary>
+      <div class="field-grid">
+        <label class="field">
+          <span>年級</span>
+          <input id="input-grade" type="text" placeholder="例如：國二" />
+        </label>
+        <label class="field">
+          <span>科目</span>
+          <input id="input-subject" type="text" placeholder="例如：數學" />
+        </label>
+        <label class="field">
+          <span>希望的說明程度</span>
+          <select id="input-level">
+            <option value="">不指定</option>
+            <option value="simple">盡量白話、多舉例</option>
+            <option value="normal">一般說明</option>
+            <option value="advanced">可以用比較正式的說法</option>
+          </select>
+        </label>
+      </div>
+    </details>
+
+    <div class="actions">
+      <button id="btn-submit" class="primary" type="button">開始拆解題目</button>
+    </div>
+
+    <div id="input-error" class="error-banner" role="alert" hidden></div>
+  </section>
+
+  <!-- 2. OCR 確認畫面 -->
+  <section id="screen-ocr" class="screen" hidden aria-labelledby="ocr-title">
+    <h1 id="ocr-title">確認辨識出來的文字</h1>
+    <p class="hint-text">淺色標記的字詞是辨識信心較低的部分，請特別確認。</p>
+    <div id="ocr-preview" class="ocr-preview" aria-label="辨識結果預覽（僅供參考，請在下方編輯）"></div>
+    <label class="field">
+      <span>辨識文字（可直接編輯）</span>
+      <textarea id="ocr-text" rows="6"></textarea>
+    </label>
+    <div class="actions">
+      <button id="btn-ocr-back" type="button">重新選擇照片</button>
+      <button id="btn-ocr-confirm" class="primary" type="button">確認文字，開始拆解</button>
+    </div>
+  </section>
+
+  <!-- 3. 題意拆解畫面 -->
+  <section id="screen-breakdown" class="screen" hidden aria-labelledby="breakdown-title">
+    <h1 id="breakdown-title">題意整理</h1>
+    <div id="breakdown-error" class="error-banner" role="alert" hidden></div>
+    <div id="breakdown-loading" class="loading" aria-live="polite" hidden>整理題意中…</div>
+
+    <div id="breakdown-content" hidden>
+      <article class="card">
+        <h2>題目在問什麼</h2>
+        <div id="breakdown-asking" class="card-body"></div>
+      </article>
+      <article class="card">
+        <h2>已知條件（點一下可以請我解釋）</h2>
+        <ul id="breakdown-known" class="condition-list"></ul>
+      </article>
+      <article class="card">
+        <h2>需要求出什麼</h2>
+        <div id="breakdown-goal" class="card-body"></div>
+      </article>
+      <article class="card" id="breakdown-relations-card" hidden>
+        <h2>小題之間的關係</h2>
+        <div id="breakdown-relations" class="card-body"></div>
+      </article>
+
+      <div class="actions">
+        <button id="btn-go-hint" class="primary" type="button">給我一點提示</button>
+        <button id="btn-go-check" type="button">檢查我的想法</button>
+        <button id="btn-back-input" type="button">回上一步</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. 提示畫面 -->
+  <section id="screen-hint" class="screen" hidden aria-labelledby="hint-title">
+    <h1 id="hint-title">提示 <span id="hint-level-label"></span></h1>
+    <div id="hint-error" class="error-banner" role="alert" hidden></div>
+    <div id="hint-loading" class="loading" aria-live="polite" hidden>想提示中…</div>
+    <div id="hint-content" class="card-body" aria-live="polite"></div>
+
+    <label class="field">
+      <span>先寫下你目前的想法吧（選填）</span>
+      <textarea id="hint-own-idea" rows="3" placeholder="我覺得可能要先…"></textarea>
+    </label>
+
+    <div class="actions wrap">
+      <button id="btn-hint-next" class="primary" type="button">繼續提示</button>
+      <button id="btn-hint-plain" type="button">換白話說明</button>
+      <button id="btn-hint-concept" type="button">查看相關觀念</button>
+      <button id="btn-hint-full" type="button">直接看完整解說</button>
+      <button id="btn-hint-back" type="button">回到題意整理</button>
+    </div>
+  </section>
+
+  <!-- 5. 檢查想法畫面 -->
+  <section id="screen-check" class="screen" hidden aria-labelledby="check-title">
+    <h1 id="check-title">檢查我的想法</h1>
+    <label class="field">
+      <span>寫下你的推理或算式，我幫你看看</span>
+      <textarea id="check-input" rows="5" placeholder="我是這樣想的…"></textarea>
+    </label>
+    <div class="actions">
+      <button id="btn-check-submit" class="primary" type="button">幫我檢查</button>
+      <button id="btn-check-back" type="button">回到題意整理</button>
+    </div>
+    <div id="check-error" class="error-banner" role="alert" hidden></div>
+    <div id="check-loading" class="loading" aria-live="polite" hidden>檢查中…</div>
+    <div id="check-result" class="card-body" aria-live="polite"></div>
+  </section>
+
+  <!-- 6. 歷史紀錄畫面 -->
+  <section id="screen-history" class="screen" hidden aria-labelledby="history-title">
+    <h1 id="history-title">歷史紀錄</h1>
+    <p class="hint-text">紀錄只存在這台裝置的瀏覽器裡，清除瀏覽器資料就會一併消失。</p>
+    <div class="actions">
+      <button id="btn-history-clear" type="button">清除所有紀錄</button>
+    </div>
+    <ul id="history-list" class="history-list"></ul>
+    <p id="history-empty" class="muted" hidden>還沒有任何紀錄。</p>
+  </section>
+
+</main>
+
+<!-- 設定 Modal -->
+<div id="modal-settings" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="settings-title">
+  <div class="modal-card">
+    <h2 id="settings-title">AI 服務設定</h2>
+    <p class="muted">這是純靜態網站，沒有伺服器可以幫你保管金鑰。金鑰只會存在這個瀏覽器的 localStorage，只會送給你選擇的 AI 服務。</p>
+    <label class="field">
+      <span>AI 服務</span>
+      <select id="settings-provider"></select>
+    </label>
+    <label class="field">
+      <span>API 金鑰（Pollinations 不需要）</span>
+      <input id="settings-apikey" type="password" autocomplete="off" />
+    </label>
+    <label class="field" id="settings-baseurl-field" hidden>
+      <span>自訂端點網址</span>
+      <input id="settings-baseurl" type="text" placeholder="https://.../chat/completions" />
+    </label>
+    <label class="field">
+      <span>模型名稱（選填，留空用預設）</span>
+      <input id="settings-model" type="text" />
+    </label>
+    <div class="actions">
+      <button id="btn-settings-save" class="primary" type="button">儲存</button>
+      <button id="btn-settings-close" type="button">關閉</button>
+    </div>
+  </div>
+</div>
+
+<!-- 觀念解釋 Modal -->
+<div id="modal-concept" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="concept-title">
+  <div class="modal-card">
+    <h2 id="concept-title">觀念說明</h2>
+    <div id="concept-loading" class="loading" aria-live="polite" hidden>說明中…</div>
+    <div id="concept-body" class="card-body" aria-live="polite"></div>
+    <div class="actions">
+      <button id="btn-concept-close" type="button">關閉</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.0/dist/tesseract.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
