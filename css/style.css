@@ -253,7 +253,6 @@ button.mini {
   margin-top: 16px;
   border-top: 1px solid var(--border);
 }
-.composer .actions { margin-top: 0; }
 
 .condition-list { list-style: none; margin: 0; padding: 0; }
 .condition-list li {

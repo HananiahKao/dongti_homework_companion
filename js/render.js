@@ -11,6 +11,31 @@ md.use(window.texmath, {
   katexOptions: { throwOnError: false, trust: false },
 });
 
+// CommonMark's "flanking delimiter" rule for **bold** requires the closing
+// ** to be followed by whitespace/punctuation when preceded by punctuation.
+// Chinese text routinely writes "**標籤：**內容" — a fullwidth colon right
+// before the closer, immediately followed by an ordinary Han character — so
+// the standard emphasis rule silently refuses to close it, leaving literal
+// asterisks on screen. This adds a lenient **...** rule (no flanking checks,
+// no nested parsing of the inner text) ahead of the standard emphasis rule.
+md.inline.ruler.before("emphasis", "strong_cjk", (state, silent) => {
+  const str = state.src;
+  const start = state.pos;
+  if (str.charCodeAt(start) !== 0x2a || str.charCodeAt(start + 1) !== 0x2a) return false;
+  const end = str.indexOf("**", start + 2);
+  if (end === -1 || end === start + 2) return false;
+  const inner = str.slice(start + 2, end);
+  if (inner.includes("\n\n")) return false;
+  if (!silent) {
+    state.push("strong_open", "strong", 1);
+    const token = state.push("text", "", 0);
+    token.content = inner;
+    state.push("strong_close", "strong", -1);
+  }
+  state.pos = end + 2;
+  return true;
+});
+
 export function renderSafeMarkdown(raw) {
   if (!raw) return "";
   return md.render(raw);
