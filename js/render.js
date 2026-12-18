@@ -16,8 +16,10 @@ md.use(window.texmath, {
 // Chinese text routinely writes "**標籤：**內容" — a fullwidth colon right
 // before the closer, immediately followed by an ordinary Han character — so
 // the standard emphasis rule silently refuses to close it, leaving literal
-// asterisks on screen. This adds a lenient **...** rule (no flanking checks,
-// no nested parsing of the inner text) ahead of the standard emphasis rule.
+// asterisks on screen. This adds a lenient **...** rule (no flanking checks)
+// ahead of the standard emphasis rule. The inner text is re-tokenized with
+// the full inline ruler (not pushed as flat text), so math or other inline
+// markup nested inside a bold span — e.g. "**算式：**$x=2$" — still renders.
 md.inline.ruler.before("emphasis", "strong_cjk", (state, silent) => {
   const str = state.src;
   const start = state.pos;
@@ -28,8 +30,9 @@ md.inline.ruler.before("emphasis", "strong_cjk", (state, silent) => {
   if (inner.includes("\n\n")) return false;
   if (!silent) {
     state.push("strong_open", "strong", 1);
-    const token = state.push("text", "", 0);
-    token.content = inner;
+    const innerState = new state.md.inline.State(inner, state.md, state.env, []);
+    state.md.inline.tokenize(innerState);
+    for (const token of innerState.tokens) state.tokens.push(token);
     state.push("strong_close", "strong", -1);
   }
   state.pos = end + 2;
