@@ -1,4 +1,12 @@
-import { chat, parseJsonLoose, listProviders, SYSTEM_PROMPT, AiError } from "./ai.js";
+import {
+  chat,
+  chatWithImage,
+  supportsVision,
+  parseJsonLoose,
+  listProviders,
+  SYSTEM_PROMPT,
+  AiError,
+} from "./ai.js";
 import { recognizeImage, buildConfidencePreview } from "./ocr.js";
 import { renderSafeMarkdown, escapeHtml } from "./render.js";
 import {
@@ -43,6 +51,7 @@ let state = {
   grade: "",
   subject: "",
   level: "",
+  photo: null, // the original File, if this problem came from a photo — not persisted to history
   breakdown: null, // { asking, known: [], goal, relations }
   hintLevel: 0,
   thread: [], // [{type:'hint'|'idea'|'check'|'concept', ...}]
@@ -55,6 +64,7 @@ function resetState() {
     grade: "",
     subject: "",
     level: "",
+    photo: null,
     breakdown: null,
     hintLevel: 0,
     thread: [],
@@ -156,13 +166,29 @@ const inputLevel = $("input-level");
 const inputError = $("input-error");
 
 let pendingOcr = null;
+let pendingPhotoFile = null;
+
+// Older drafts/history were saved before grade/subject became dropdowns and
+// may hold free-typed values with no matching <option> — add one rather
+// than silently dropping what the student had already filled in.
+function setSelectValue(selectEl, value) {
+  if (!value) return;
+  const hasOption = Array.from(selectEl.options).some((o) => o.value === value);
+  if (!hasOption) {
+    const opt = document.createElement("option");
+    opt.value = value;
+    opt.textContent = value;
+    selectEl.appendChild(opt);
+  }
+  selectEl.value = value;
+}
 
 function restoreDraftIfAny() {
   const draft = getDraft();
   if (draft) {
     inputText.value = draft.rawText || "";
-    inputGrade.value = draft.grade || "";
-    inputSubject.value = draft.subject || "";
+    setSelectValue(inputGrade, draft.grade || "");
+    setSelectValue(inputSubject, draft.subject || "");
     inputLevel.value = draft.level || "";
   }
 }
@@ -189,9 +215,11 @@ inputPhoto.addEventListener("change", async () => {
       ocrProgress.textContent = `辨識中… ${pct}%`;
     });
     pendingOcr = result;
+    pendingPhotoFile = file;
     ocrProgress.textContent = "辨識完成，請到下一步確認文字";
     $("ocr-preview").innerHTML = buildConfidencePreview(result.words);
     $("ocr-text").value = result.text;
+    $("ocr-vision-notice").hidden = !supportsVision();
     showScreen("ocr");
   } catch (err) {
     ocrProgress.textContent = "";
@@ -209,12 +237,12 @@ $("btn-ocr-confirm").addEventListener("click", () => {
   inputText.value = $("ocr-text").value.trim();
   autosaveDraft();
   showScreen("input");
-  submitProblem();
+  submitProblem(pendingPhotoFile);
 });
 
 $("btn-submit").addEventListener("click", () => submitProblem());
 
-async function submitProblem() {
+async function submitProblem(photoFile = null) {
   const text = inputText.value.trim();
   hideError(inputError);
   if (!text) {
@@ -226,6 +254,9 @@ async function submitProblem() {
   state.grade = inputGrade.value.trim();
   state.subject = inputSubject.value.trim();
   state.level = inputLevel.value;
+  // Only kept when the provider can actually see it (see requestBreakdown) —
+  // OCR text alone can't capture a graph's shape or a diagram's layout.
+  state.photo = photoFile && supportsVision() ? photoFile : null;
 
   showScreen("breakdown");
   await requestBreakdown();
@@ -241,15 +272,24 @@ async function requestBreakdown() {
   breakdownLoading.hidden = false;
   hideError(breakdownError);
   try {
-    const prompt = `請幫忙拆解以下題目，只回傳 JSON（不要多餘文字），格式：
+    const instruction = `請幫忙拆解以下題目，只回傳 JSON（不要多餘文字），格式：
 {"asking": "題目在問什麼的一句話摘要", "known": ["已知條件1", "已知條件2"], "goal": "需要求出什麼", "relations": "如果有多個小題，說明彼此關係；沒有的話留空字串"}
-請保留原題的數值、單位、限制條件與專有名詞。
-
-${contextSummary()}`;
-    const reply = await chat([
-      { role: "system", content: SYSTEM_PROMPT },
-      { role: "user", content: prompt },
-    ]);
+請保留原題的數值、單位、限制條件與專有名詞。`;
+    let reply;
+    if (state.photo) {
+      // The OCR text in contextSummary() may be garbled or simply blind to
+      // anything visual (a graph's shape, a diagram's layout) — the photo
+      // is the authoritative source for those, so tell the model to defer
+      // to what it actually sees over the OCR text when the two conflict.
+      const prompt = `${SYSTEM_PROMPT}\n\n${instruction}\n\n${contextSummary()}\n\n附上的是題目的原始照片。上面的題目原文是文字辨識（OCR）的結果，可能有誤，也可能完全無法呈現圖形、座標、圖表等視覺內容——請以照片中實際看到的內容為準，尤其是圖形或圖表的部分。`;
+      reply = await chatWithImage(prompt, state.photo);
+    } else {
+      const prompt = `${instruction}\n\n${contextSummary()}`;
+      reply = await chat([
+        { role: "system", content: SYSTEM_PROMPT },
+        { role: "user", content: prompt },
+      ]);
+    }
     const parsed = parseJsonLoose(reply);
     if (!parsed || !parsed.asking) {
       state.breakdown = { asking: reply, known: [], goal: "", relations: "" };
@@ -315,14 +355,16 @@ const thread = $("thread");
 const composerInput = $("composer-input");
 const btnHintAction = $("btn-hint-action");
 const btnCheckAction = $("btn-check-action");
-const btnFullAction = $("btn-full-action");
 
 let busy = false;
 
 function setComposerBusy(isBusy) {
   busy = isBusy;
-  for (const btn of [btnHintAction, btnCheckAction, btnFullAction]) {
-    btn.disabled = isBusy;
+  btnCheckAction.disabled = isBusy;
+  if (isBusy) {
+    btnHintAction.disabled = true;
+  } else {
+    updateHintButtonLabel(); // restores level-appropriate label/disabled state
   }
 }
 
@@ -330,16 +372,16 @@ function levelLabel(n) {
   return { 1: "第 1 層：先觀察", 2: "第 2 層：解題策略", 3: "第 3 層：推導步驟" }[n] || "";
 }
 
+// There is deliberately no "show full solution" shortcut: the last hint
+// layer leaves the final step for the student to complete themselves.
 function updateHintButtonLabel() {
   if (state.hintLevel >= 3) {
-    btnHintAction.textContent = "看完整解說";
-    btnFullAction.hidden = true; // same action as the primary button now
-  } else if (state.hintLevel === 0) {
-    btnHintAction.textContent = "給我一點提示";
-    btnFullAction.hidden = true; // too easy to skip straight to the answer otherwise
+    btnHintAction.textContent = "已經是最後一層提示了，剩下的試著自己動手寫寫看";
+    btnHintAction.disabled = true;
   } else {
-    btnHintAction.textContent = `繼續提示（第 ${state.hintLevel + 1} / 3 層）`;
-    btnFullAction.hidden = false;
+    btnHintAction.disabled = false;
+    btnHintAction.textContent =
+      state.hintLevel === 0 ? "給我一點提示" : `繼續提示（第 ${state.hintLevel + 1} / 3 層）`;
   }
 }
 
@@ -476,7 +518,7 @@ function hideComposerError() {
   $("composer-error").hidden = true;
 }
 
-async function runHint({ level, variant = "normal", full = false } = {}) {
+async function runHint({ level, variant = "normal" } = {}) {
   if (busy) return;
   hideComposerError();
   // If the student already typed something, both show it as its own card
@@ -485,15 +527,11 @@ async function runHint({ level, variant = "normal", full = false } = {}) {
   const ideaText = composerInput.value.trim();
   captureComposerIdea(ideaText);
   setComposerBusy(true);
-  const pendingLabel = full
-    ? "完整解說"
-    : `提示・${levelLabel(level)}${variant === "plain" ? "（白話版）" : ""}`;
+  const pendingLabel = `提示・${levelLabel(level)}${variant === "plain" ? "（白話版）" : ""}`;
   const card = appendPendingCard(pendingLabel);
 
   let instruction;
-  if (full) {
-    instruction = "學生想直接看完整的解題步驟說明，請完整但簡潔地說明怎麼解，附上每一步的理由。";
-  } else if (variant === "concept") {
+  if (variant === "concept") {
     instruction = `學生在第 ${level} 層提示卡住了，想先補充跟這題最相關的先備觀念（不是直接給提示），請說明那個觀念，並清楚標示任何舉例都和原題不同。`;
   } else if (variant === "plain") {
     instruction = `請用更白話、更口語的方式，換一種說法重新解釋第 ${level} 層提示，可以用簡單例子輔助，但要標示例子和原題不同。`;
@@ -515,16 +553,16 @@ async function runHint({ level, variant = "normal", full = false } = {}) {
       { role: "system", content: SYSTEM_PROMPT },
       { role: "user", content: prompt },
     ]);
-    const item = { type: "hint", level, variant: full ? "full" : variant, full, text: reply };
+    const item = { type: "hint", level, variant, text: reply };
     state.thread.push(item);
     card.replaceWith(buildThreadCard(item));
-    if (!full && variant === "normal" && level > state.hintLevel) {
+    if (variant === "normal" && level > state.hintLevel) {
       state.hintLevel = level;
     }
     updateHintButtonLabel();
     persistToHistory();
   } catch (err) {
-    showCardError(card, errorMessage(err), () => runHint({ level, variant, full }));
+    showCardError(card, errorMessage(err), () => runHint({ level, variant }));
   } finally {
     setComposerBusy(false);
   }
@@ -585,14 +623,10 @@ async function explainConcept(term) {
 }
 
 btnHintAction.addEventListener("click", () => {
-  if (state.hintLevel >= 3) {
-    runHint({ level: 3, full: true });
-  } else {
-    runHint({ level: state.hintLevel + 1 });
-  }
+  if (state.hintLevel >= 3) return; // button is disabled at this point anyway
+  runHint({ level: state.hintLevel + 1 });
 });
 btnCheckAction.addEventListener("click", () => runCheck());
-btnFullAction.addEventListener("click", () => runHint({ level: state.hintLevel || 1, full: true }));
 
 // ---------------- History ----------------
 function renderHistory() {

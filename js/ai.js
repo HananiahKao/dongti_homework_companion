@@ -101,6 +101,37 @@ async function puterChat(settings) {
   return typeof content === "string" ? content : JSON.stringify(content);
 }
 
+// Puter's documented signature for image input is
+// chat(prompt, media, testMode, options) — a plain string prompt plus the
+// image, with no separate "messages" form that also carries a system role.
+// So the caller is expected to fold its system instructions into `prompt`.
+async function puterChatWithImage(prompt, imageFile, settings) {
+  if (!window.puter?.ai?.chat) {
+    throw new AiError(
+      "Puter.js 服務尚未載入，請檢查網路連線後重新整理頁面",
+      { retryable: false }
+    );
+  }
+  let result;
+  try {
+    result = await window.puter.ai.chat(prompt, imageFile, false, {
+      model: settings.model || undefined,
+      normalize: true,
+    });
+  } catch (err) {
+    console.error("Puter AI vision error", err);
+    throw new AiError(
+      "Puter AI（圖片辨識）發生錯誤，如果這是第一次使用，請先完成跳出視窗裡的免費登入，再試一次",
+      { retryable: true }
+    );
+  }
+  const content = result?.message?.content;
+  if (!content) {
+    throw new AiError("Puter AI 回應內容是空的，請再試一次", { retryable: true });
+  }
+  return typeof content === "string" ? content : JSON.stringify(content);
+}
+
 async function callOnce(settings) {
   if (settings.provider === "puter") {
     return await puterChat(settings);
@@ -185,6 +216,36 @@ export async function chat(messages, { maxRetries = 3 } = {}) {
   throw lastErr;
 }
 
+// Only Puter.js has a documented way to accept an image in this app's
+// provider list — the others (Pollinations, OpenRouter, Groq, Gemini via
+// its OpenAI-compatible endpoint, custom) are wired here as text-only.
+export function supportsVision(settings = getSettings()) {
+  return settings.provider === "puter";
+}
+
+export async function chatWithImage(prompt, imageFile, { maxRetries = 2 } = {}) {
+  const settings = getSettings();
+  if (settings.provider !== "puter") {
+    throw new AiError(
+      "目前只有使用 Puter.js 服務時，才能把照片直接提供給 AI 辨識，請到設定切換服務。",
+      { retryable: false }
+    );
+  }
+  let lastErr;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await puterChatWithImage(prompt, imageFile, settings);
+    } catch (err) {
+      lastErr = err;
+      if (!(err instanceof AiError) || !err.retryable || attempt === maxRetries) {
+        throw err;
+      }
+      await sleep(600 * Math.pow(2, attempt));
+    }
+  }
+  throw lastErr;
+}
+
 export function parseJsonLoose(text) {
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenced ? fenced[1] : text;
@@ -202,7 +263,7 @@ export const SYSTEM_PROMPT = `你是「懂題」網站的陪伴助手，協助�
 規則：
 - 一律使用繁體中文與台灣慣用詞彙，不要使用簡體字或中國大陸用語。
 - 語氣友善、直接、尊重學生，絕對不要說「這很簡單」「這很基本」或任何可能讓學生感到被責備的話。
-- 不要直接給出最終答案，除非學生明確要求「完整解答」。優先引導思考方向。
+- 絕對不要直接給出最終答案或完整解法，即使學生要求也一樣；永遠引導思考方向，最後一步留給學生自己完成。
 - 每一個建議或提示都要附上理由，不要只給結論。
 - 對自己不確定的內容，要明確提醒學生「這部分我不確定，請再確認」。
 - 數學式請用 $...$（行內）或 $$...$$（整行）包起來，使用 LaTeX 語法。

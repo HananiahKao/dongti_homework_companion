@@ -31,7 +31,7 @@
     </div>
 
     <div class="notice" role="note">
-      預設使用 Puter.js 提供免金鑰的 AI 服務，第一次使用會跳出免費登入視窗（不需要信用卡）。如果一直出現錯誤訊息，可以到右上角「設定」改用其他服務，或填入你自己的免費金鑰（例如 OpenRouter）。
+      預設使用 Pollinations.ai 提供免金鑰、不需要登入的 AI 服務。如果一直出現錯誤訊息，可以到右上角「設定」改用其他服務，或填入你自己的免費金鑰（例如 OpenRouter）。設定裡也可以切換成 Puter.js——需要一次性免費登入（不用信用卡），但可以讓 AI 直接看懂拍照裡的圖形、座標或圖表，不只靠文字辨識。
     </div>
 
     <label class="field">
@@ -53,11 +53,29 @@
       <div class="field-grid">
         <label class="field">
           <span>年級</span>
-          <input id="input-grade" type="text" placeholder="例如：國二" />
+          <select id="input-grade">
+            <option value="">不指定</option>
+            <option value="國小高年級">國小高年級</option>
+            <option value="國一">國一</option>
+            <option value="國二">國二</option>
+            <option value="國三">國三</option>
+            <option value="高一">高一</option>
+            <option value="高二">高二</option>
+            <option value="高三">高三</option>
+            <option value="大專以上">大專以上</option>
+          </select>
         </label>
         <label class="field">
           <span>科目</span>
-          <input id="input-subject" type="text" placeholder="例如：數學" />
+          <select id="input-subject">
+            <option value="">不指定</option>
+            <option value="數學">數學</option>
+            <option value="自然">自然</option>
+            <option value="理化">理化</option>
+            <option value="生物">生物</option>
+            <option value="地球科學">地球科學</option>
+            <option value="其他">其他</option>
+          </select>
         </label>
         <label class="field">
           <span>希望的說明程度</span>
@@ -82,6 +100,9 @@
   <section id="screen-ocr" class="screen" hidden aria-labelledby="ocr-title">
     <h1 id="ocr-title">確認辨識出來的文字</h1>
     <p class="hint-text">淺色標記的字詞是辨識信心較低的部分，請特別確認。</p>
+    <div id="ocr-vision-notice" class="notice" role="note" hidden>
+      目前使用 Puter.js 服務：確認後，我們也會把這張照片原圖一起提供給 AI，讓它能直接看懂圖形、座標或圖表，不只靠上面的文字辨識結果。
+    </div>
     <div id="ocr-preview" class="ocr-preview" aria-label="辨識結果預覽（僅供參考，請在下方編輯）"></div>
     <label class="field">
       <span>辨識文字（可直接編輯）</span>
@@ -134,7 +155,6 @@
         <div class="actions wrap">
           <button id="btn-hint-action" class="primary" type="button">給我一點提示</button>
           <button id="btn-check-action" type="button">檢查我的想法</button>
-          <button id="btn-full-action" class="subtle" type="button" hidden>直接看完整解說</button>
         </div>
       </div>
     </div>
